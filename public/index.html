@@ -125,7 +125,7 @@ async function runCheck() {
     if (n !== reqN || ta.value !== text) return; // stale
     issues = r.issues.map((i) => ({ ...i, id: nextId++ }));
     lastText = text;
-    $('engine').textContent = r.engine === 'claude' ? 'Powered by Claude' : 'Offline rules' + (r.note ? ' (API error)' : '');
+    $('engine').textContent = r.engine === 'claude' ? 'Powered by Claude' : r.engine === 'languagetool' ? 'LanguageTool + rules' : 'Offline rules' + (r.note ? ' (API error)' : '');
     $('engine').title = r.note || '';
     render();
   } catch { $('engine').textContent = 'server offline'; }

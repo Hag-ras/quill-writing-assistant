@@ -51,6 +51,38 @@ async function claudeCheck(text) {
   return { issues: kept, tone: typeof json.tone === 'string' ? json.tone : null };
 }
 
+// Free public LanguageTool API (20 req/min, 20k chars). Set LANGUAGETOOL=off to disable.
+const LT_ON = process.env.LANGUAGETOOL !== 'off';
+const LT_URL = process.env.LANGUAGETOOL_URL || 'https://api.languagetool.org/v2/check';
+const LT_CLARITY = /^(STYLE|REDUNDANCY|PLAIN_ENGLISH|WORDINESS|COLLOQUIALISMS|SEMANTICS)$/;
+async function ltCheck(text) {
+  const res = await fetch(LT_URL, {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded', accept: 'application/json' },
+    body: new URLSearchParams({ text, language: 'en-US' }),
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!res.ok) throw new Error('LanguageTool ' + res.status);
+  const data = await res.json();
+  const out = data.matches.map((m) => {
+    const original = text.substr(m.offset, m.length);
+    const rep = m.replacements && m.replacements[0] ? m.replacements[0].value : null;
+    return {
+      start: m.offset, end: m.offset + m.length, original, replacement: rep,
+      category: LT_CLARITY.test(m.rule.category.id) ? 'clarity' : 'correctness',
+      title: (m.shortMessage || m.rule.category.name || 'Suggestion').slice(0, 40),
+      message: m.message,
+    };
+  }).filter((i) => i.end > i.start).sort((a, b) => a.start - b.start);
+  // Add our own checks (intensifiers, passive voice, long sentences...) where LanguageTool found nothing.
+  const merged = [...out];
+  for (const r of ruleCheck(text)) if (!out.some((o) => r.start < o.end && o.start < r.end)) merged.push(r);
+  merged.sort((a, b) => a.start - b.start);
+  const kept = []; let last = -1;
+  for (const i of merged) if (i.start >= last) { kept.push(i); last = i.end; }
+  return kept;
+}
+
 const MODES = {
   friendly: 'warmer and friendlier', formal: 'more formal and professional', concise: 'shorter and more concise',
   confident: 'more confident and direct', fix: 'with only grammar, spelling and punctuation corrected',
@@ -83,6 +115,10 @@ http.createServer(async (req, res) => {
     let engine = 'rules', issues, note, tone = null;
     if (KEY && text.trim().length > 0) {
       try { ({ issues, tone } = await claudeCheck(text)); engine = 'claude'; }
+      catch (e) { note = e.message; }
+    }
+    if (!issues && LT_ON && text.trim() && text.length <= 20000) {
+      try { issues = await ltCheck(text); engine = 'languagetool'; }
       catch (e) { note = e.message; }
     }
     if (!issues) issues = ruleCheck(text);
