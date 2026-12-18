@@ -1,8 +1,14 @@
 // Offline rule-based checker. Returns issues: {start,end,original,replacement,category,title,message}
 // categories: correctness | clarity | engagement | delivery
 
+const fs = require('fs');
+const path = require('path');
+const nspell = require('nspell');
+const dictDir = path.join(__dirname, 'node_modules', 'dictionary-en');
+const speller = nspell(fs.readFileSync(path.join(dictDir, 'index.aff')), fs.readFileSync(path.join(dictDir, 'index.dic')));
+
 const MISSPELLINGS = {
-  teh: 'the', recieve: 'receive', definately: 'definitely', seperate: 'separate',
+  teh: 'the', definatly: 'definitely', thsi: 'this', recieve: 'receive', definately: 'definitely', seperate: 'separate',
   occured: 'occurred', untill: 'until', wich: 'which', alot: 'a lot', thier: 'their',
   adress: 'address', accomodate: 'accommodate', becuase: 'because', goverment: 'government',
   enviroment: 'environment', tommorow: 'tomorrow', wierd: 'weird', beleive: 'believe',
@@ -37,6 +43,23 @@ const AN_EXCEPT = /^(user|use|used|useful|usual|one|once|unit|union|unique|unive
 const A_EXCEPT = /^(hour|honest|honor|honour|heir)/i;
 const ABBREV = /\b(e\.g|i\.e|etc|vs|mr|mrs|ms|dr|prof|inc|st|no)\.$/i;
 
+// Damerau-Levenshtein distance (a swap of adjacent letters costs 1)
+function dist(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++) {
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+  }
+  return d[a.length][b.length];
+}
+const isSubseq = (a, b) => { let i = 0; for (const c of b) if (c === a[i]) i++; return i === a.length; };
+function bestSuggestion(w) {
+  const list = speller.suggest(w).filter((x) => /^[a-z']+$/.test(x));
+  const score = (x) => dist(w, x) * 10 + (x[0] === w[0] ? 0 : 5) + (/ /.test(x) ? 3 : 0) - (isSubseq(w, x) ? 2 : 0) + Math.abs(x.length - w.length);
+  return list.map((x, i) => [x, score(x) + i * 0.1]).sort((a, b) => a[1] - b[1])[0]?.[0];
+}
+
 function matchCase(orig, rep) {
   if (orig.length > 1 && orig === orig.toUpperCase()) return rep.toUpperCase();
   if (orig[0] !== orig[0].toLowerCase()) return rep[0].toUpperCase() + rep.slice(1);
@@ -54,6 +77,21 @@ function check(text) {
   while ((m = spell.exec(text))) {
     const rep = matchCase(m[0], MISSPELLINGS[m[0].toLowerCase()]);
     add(m.index, m.index + m[0].length, rep, 'correctness', 'Misspelled word', `"${m[0]}" is misspelled.`);
+  }
+
+  // Dictionary spell check (skips names, acronyms, URLs, emails, numbers)
+  const words = /[A-Za-z]+(?:'[A-Za-z]+)*/g;
+  let lookups = 0;
+  while ((m = words.exec(text))) {
+    const w = m[0], at = m.index;
+    if (text.slice(at + w.length, at + w.length + 3) === '://') continue;
+    if (w.length < 3 || /[A-Z]/.test(w.slice(1)) || speller.correct(w)) continue;
+    if (/[@/.\\\\#_\-0-9]/.test(text[at - 1] || '') || /[@/_0-9]/.test(text[at + w.length] || '')) continue;
+    const startsSentence = at === 0 || /[.!?]\s+$/.test(text.slice(Math.max(0, at - 4), at)) || /\n\s*$/.test(text.slice(Math.max(0, at - 4), at));
+    if (/^[A-Z]/.test(w) && !startsSentence) continue; // likely a proper noun
+    if (speller.correct(w.toLowerCase())) continue;
+    const sug = lookups++ < 40 ? bestSuggestion(w.toLowerCase()) : undefined;
+    add(at, at + w.length, sug ? matchCase(w, sug) : null, 'correctness', 'Possible misspelling', sug ? `"${w}" may be misspelled.` : `"${w}" isn't in the dictionary.`);
   }
 
   // Missing apostrophes
