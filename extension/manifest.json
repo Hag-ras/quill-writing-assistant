@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "description": "Floating grammar, tone and rewrite suggestions in any text box.",
   "permissions": [],
-  "host_permissions": ["http://localhost:3000/*"],
+  "host_permissions": ["https://quill-writing-assistant.onrender.com/*"],
   "background": { "service_worker": "background.js" },
   "content_scripts": [
     { "matches": ["<all_urls>"], "js": ["content.js"], "run_at": "document_idle", "all_frames": true }
