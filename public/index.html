@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Quill – Writing Assistant</title>
+<style>
+  :root {
+    --brand: #15a37f; --ink: #1f2937; --muted: #6b7280; --line: #e5e7eb; --bg: #f5f7f8;
+    --correctness: #e5484d; --clarity: #3b82f6; --engagement: #16a34a; --delivery: #8b5cf6;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; color: var(--ink); background: var(--bg); height: 100vh; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 12px; padding: 12px 24px; background: #fff; border-bottom: 1px solid var(--line); }
+  header b { font-size: 18px; color: var(--brand); }
+  .badge { margin-left: auto; font-size: 12px; padding: 3px 10px; border-radius: 99px; background: #eef2f3; color: var(--muted); }
+  main { flex: 1; display: grid; grid-template-columns: 1fr 360px; gap: 20px; padding: 20px 24px; min-height: 0; }
+  .editor { background: #fff; border: 1px solid var(--line); border-radius: 12px; display: flex; flex-direction: column; min-height: 0; }
+  .wrap { position: relative; flex: 1; min-height: 0; }
+  .wrap > * { position: absolute; inset: 0; margin: 0; padding: 24px 28px; font: 17px/1.7 Georgia, 'Times New Roman', serif;
+    white-space: pre-wrap; word-wrap: break-word; overflow-y: auto; scrollbar-gutter: stable; border: 0; }
+  #backdrop { color: transparent; overflow: hidden; pointer-events: none; }
+  #text { background: transparent; resize: none; outline: none; color: var(--ink); }
+  mark { color: transparent; background: none; text-decoration: underline wavy; text-underline-offset: 4px; text-decoration-thickness: 2px; }
+  mark.correctness { text-decoration-color: var(--correctness); }
+  mark.clarity { text-decoration-color: var(--clarity); }
+  mark.engagement { text-decoration-color: var(--engagement); }
+  mark.delivery { text-decoration-color: var(--delivery); }
+  mark.active { background: rgba(21,163,127,.15); }
+  .stats { padding: 8px 20px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; display: flex; gap: 16px; }
+  aside { display: flex; flex-direction: column; min-height: 0; gap: 12px; }
+  .score { background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 16px; display: flex; align-items: center; gap: 16px; }
+  .ring { --p: 100; width: 64px; height: 64px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; font-size: 20px;
+    background: conic-gradient(var(--brand) calc(var(--p) * 1%), #e8ecee 0); position: relative; }
+  .ring::before { content: ''; position: absolute; inset: 7px; background: #fff; border-radius: 50%; }
+  .ring span { position: relative; }
+  .tabs { display: flex; gap: 6px; flex-wrap: wrap; }
+  .tab { border: 1px solid var(--line); background: #fff; border-radius: 99px; padding: 4px 12px; cursor: pointer; font-size: 13px; display: flex; gap: 6px; align-items: center; }
+  .tab.on { border-color: var(--brand); background: #e8f7f2; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; }
+  #cards { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  .card { background: #fff; border: 1px solid var(--line); border-left: 4px solid; border-radius: 10px; padding: 12px 14px; cursor: pointer; }
+  .card.active { box-shadow: 0 0 0 2px rgba(21,163,127,.35); }
+  .card h4 { margin: 0 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+  .card p { margin: 6px 0; color: var(--muted); font-size: 13px; }
+  .diff { font-size: 15px; }
+  .diff del { color: var(--correctness); }
+  .diff ins { color: var(--brand); font-weight: 600; text-decoration: none; }
+  .btns { display: flex; gap: 8px; margin-top: 8px; }
+  button.accept { background: var(--brand); color: #fff; border: 0; border-radius: 8px; padding: 6px 14px; cursor: pointer; font-weight: 600; }
+  button.ghost { background: none; border: 0; color: var(--muted); cursor: pointer; }
+  .empty { text-align: center; color: var(--muted); padding: 40px 0; }
+  @media (max-width: 800px) { main { grid-template-columns: 1fr; overflow-y: auto; } }
+</style>
+</head>
+<body>
+<header><b>✎ Quill</b><span>Writing assistant</span><span class="badge" id="engine">checking…</span></header>
+<main>
+  <section class="editor">
+    <div class="wrap">
+      <div id="backdrop" aria-hidden="true"></div>
+      <textarea id="text" spellcheck="false" placeholder="Start writing or paste your text here…"></textarea>
+    </div>
+    <div class="stats"><span id="words">0 words</span><span id="chars">0 characters</span><span id="read">0 min read</span></div>
+  </section>
+  <aside>
+    <div class="score"><div class="ring" id="ring"><span id="score">100</span></div>
+      <div><b>Overall score</b><div style="color:var(--muted);font-size:13px" id="summary">No issues found</div></div></div>
+    <div class="tabs" id="tabs"></div>
+    <div id="cards"></div>
+  </aside>
+</main>
+<script>
+const CATS = { all: ['All', '#6b7280'], correctness: ['Correctness', '#e5484d'], clarity: ['Clarity', '#3b82f6'], engagement: ['Engagement', '#16a34a'], delivery: ['Delivery', '#8b5cf6'] };
+const $ = (id) => document.getElementById(id);
+const ta = $('text'), bd = $('backdrop');
+let issues = [], lastText = '', filter = 'all', activeId = null, timer, reqN = 0, nextId = 1;
+const dismissed = new Set();
+const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const key = (i) => i.title + '|' + i.original + '|' + i.replacement;
+
+ta.value = `i recieve alot of emails everyday and its a very hard to keep up. Their is no way I could of finished this report in order to meet the deadline,, and the mistakes was made by the the team.
+
+We was really excited about the launch!!  Due to the fact that the app is able to handle a lot of traffic , dont worry about it.`;
+
+function renderBackdrop() {
+  const t = ta.value, vis = issues.filter((i) => !dismissed.has(key(i)));
+  let html = '', pos = 0;
+  for (const i of vis) {
+    html += esc(t.slice(pos, i.start)) + `<mark class="${i.category}${i.id === activeId ? ' active' : ''}">${esc(t.slice(i.start, i.end)) || ' '}</mark>`;
+    pos = i.end;
+  }
+  bd.innerHTML = html + esc(t.slice(pos)) + '\n ';
+}
+
+function renderPanel() {
+  const vis = issues.filter((i) => !dismissed.has(key(i)));
+  const counts = { all: vis.length };
+  vis.forEach((i) => (counts[i.category] = (counts[i.category] || 0) + 1));
+  $('tabs').innerHTML = Object.entries(CATS).map(([k, [name, col]]) =>
+    `<div class="tab ${filter === k ? 'on' : ''}" data-k="${k}"><span class="dot" style="background:${col}"></span>${name} ${counts[k] || 0}</div>`).join('');
+  const shown = vis.filter((i) => filter === 'all' || i.category === filter);
+  $('cards').innerHTML = shown.length ? shown.map((i) => `
+    <div class="card ${i.id === activeId ? 'active' : ''}" data-id="${i.id}" style="border-left-color:${CATS[i.category][1]}">
+      <h4>${esc(i.title)}</h4>
+      ${i.replacement !== null ? `<div class="diff"><del>${esc(i.original.trim() || '␣')}</del> → <ins>${esc(i.replacement.trim() || (i.replacement ? '␣' : '(remove)'))}</ins></div>` : `<div class="diff"><del>${esc(i.original.length > 60 ? i.original.slice(0, 60) + '…' : i.original)}</del></div>`}
+      <p>${esc(i.message)}</p>
+      <div class="btns">${i.replacement !== null ? `<button class="accept" data-act="accept">Accept</button>` : ''}<button class="ghost" data-act="dismiss">Dismiss</button></div>
+    </div>`).join('') : `<div class="empty">${ta.value.trim() ? '✓ Nothing to fix here' : 'Write something to get suggestions'}</div>`;
+  const words = (ta.value.match(/\S+/g) || []).length;
+  const score = words ? Math.max(0, Math.round(100 - Math.min(100, (vis.length / words) * 300))) : 100;
+  $('score').textContent = score; $('ring').style.setProperty('--p', score);
+  $('summary').textContent = vis.length ? `${vis.length} suggestion${vis.length > 1 ? 's' : ''}` : 'No issues found';
+  $('words').textContent = words + ' words'; $('chars').textContent = ta.value.length + ' characters';
+  $('read').textContent = Math.max(words ? 1 : 0, Math.round(words / 200)) + ' min read';
+}
+const render = () => { renderBackdrop(); renderPanel(); };
+
+async function runCheck() {
+  const text = ta.value, n = ++reqN;
+  if (!text.trim()) { issues = []; lastText = text; render(); $('engine').textContent = 'ready'; return; }
+  $('engine').textContent = 'checking…';
+  try {
+    const r = await (await fetch('/api/check', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) })).json();
+    if (n !== reqN || ta.value !== text) return; // stale
+    issues = r.issues.map((i) => ({ ...i, id: nextId++ }));
+    lastText = text;
+    $('engine').textContent = r.engine === 'claude' ? 'Powered by Claude' : 'Offline rules' + (r.note ? ' (API error)' : '');
+    $('engine').title = r.note || '';
+    render();
+  } catch { $('engine').textContent = 'server offline'; }
+}
+
+// Keep underline offsets valid while typing, drop ones touched by the edit.
+ta.addEventListener('input', () => {
+  const o = lastText, n = ta.value;
+  let p = 0; while (p < o.length && p < n.length && o[p] === n[p]) p++;
+  let s = 0; while (s < o.length - p && s < n.length - p && o[o.length - 1 - s] === n[n.length - 1 - s]) s++;
+  const delta = n.length - o.length;
+  issues = issues.filter((i) => i.end <= p || i.start >= o.length - s)
+    .map((i) => (i.start >= o.length - s && delta ? { ...i, start: i.start + delta, end: i.end + delta } : i));
+  lastText = n;
+  render();
+  clearTimeout(timer); timer = setTimeout(runCheck, 600);
+});
+ta.addEventListener('scroll', () => { bd.scrollTop = ta.scrollTop; });
+
+function setActive(id, scrollCard) {
+  activeId = id; render();
+  if (scrollCard && id) document.querySelector(`.card[data-id="${id}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+ta.addEventListener('click', () => {
+  const p = ta.selectionStart;
+  const hit = issues.find((i) => !dismissed.has(key(i)) && p >= i.start && p <= i.end);
+  setActive(hit ? hit.id : null, true);
+});
+
+$('tabs').addEventListener('click', (e) => { const k = e.target.closest('.tab')?.dataset.k; if (k) { filter = k; renderPanel(); } });
+$('cards').addEventListener('click', (e) => {
+  const card = e.target.closest('.card'); if (!card) return;
+  const issue = issues.find((i) => i.id == card.dataset.id); if (!issue) return;
+  const act = e.target.dataset.act;
+  if (act === 'dismiss') { dismissed.add(key(issue)); setActive(null); return; }
+  if (act === 'accept') {
+    ta.focus(); ta.setSelectionRange(issue.start, issue.end);
+    if (issue.replacement) document.execCommand('insertText', false, issue.replacement); else document.execCommand('delete');
+    clearTimeout(timer); runCheck(); return;
+  }
+  ta.focus(); ta.setSelectionRange(issue.start, issue.end); setActive(issue.id);
+});
+
+render(); runCheck();
+</script>
+</body>
+</html>
